@@ -325,142 +325,116 @@ def import_delivery_note_items(delivery_note, file_url):
     dn = frappe.get_doc("Delivery Note", delivery_note)
     frappe.has_permission("Delivery Note", "write", dn, throw=True)
 
-    # ── Build lookup of existing items by item_code (ordered for duplicates) ─
-    existing_map = defaultdict(list)
+    # ── Resolve every row's Sales Order line from its "Sales Order Item ID" ──
+    # so_detail (Sales Order Item ID) is the ONLY reliable key: one item code can
+    # be pending on several Sales Orders. The Sales Order / PO of a row is always
+    # taken from the Sales Order line that so_detail points to — never from an
+    # existing DN row that merely shares the item code.
+    so_details = list({str(r.get("so_detail") or "").strip() for _, r in parsed_rows} - {""})
+    so_lines = {}
+    if so_details:
+        for d in frappe.db.sql(
+            """
+            select soi.name, soi.parent, soi.item_code, so.docstatus, so.po_no
+            from `tabSales Order Item` soi
+            join `tabSales Order` so on so.name = soi.parent
+            where soi.name in %(names)s
+            """,
+            {"names": so_details},
+            as_dict=True,
+        ):
+            so_lines[d.name] = d
+
+    errors = []
+    for row_no, (item_code, row_data) in enumerate(parsed_rows, start=3):
+        so_detail   = str(row_data.get("so_detail") or "").strip()
+        so_name     = str(row_data.get("custom_sales_order_no") or "").strip()
+        customer_po = str(row_data.get("custom_customer_order_number") or "").strip()
+        line = so_lines.get(so_detail)
+
+        problem = None
+        if not so_detail:
+            problem = "Sales Order Item ID is empty"
+        elif not line:
+            problem = f"Sales Order Item ID {so_detail} does not exist"
+        elif line.docstatus != 1:
+            problem = f"Sales Order {line.parent} is not submitted"
+        elif line.item_code != item_code:
+            problem = f"Sales Order Item ID {so_detail} belongs to item {line.item_code}, not {item_code}"
+        elif so_name and so_name != line.parent:
+            problem = f"Sales Order Item ID {so_detail} belongs to {line.parent}, but the sheet says {so_name}"
+        elif customer_po and line.po_no and customer_po != str(line.po_no).strip():
+            problem = f"Cust PO No {customer_po} does not match {line.parent} PO {line.po_no}"
+
+        if problem:
+            errors.append((row_no, item_code, so_name, customer_po, problem))
+
+    # All-or-nothing: never save a partial item table.
+    if errors:
+        html = (
+            "<p>Nothing was imported. Please correct these rows in the sheet and upload again:</p>"
+            '<div style="max-height:300px; overflow:auto;">'
+            '<table class="table table-bordered table-sm" style="font-size:12px;">'
+            "<thead><tr><th>Sheet Row</th><th>Part No</th><th>Sales Order</th>"
+            "<th>Cust PO No</th><th>Problem</th></tr></thead><tbody>"
+        )
+        for row_no, item_code, so_name, customer_po, problem in errors:
+            html += (
+                f"<tr><td>{row_no}</td><td>{frappe.utils.escape_html(item_code)}</td>"
+                f"<td>{frappe.utils.escape_html(so_name)}</td>"
+                f"<td>{frappe.utils.escape_html(customer_po)}</td>"
+                f"<td>{frappe.utils.escape_html(problem)}</td></tr>"
+            )
+        html += "</tbody></table></div>"
+        frappe.throw(html, title="Delivery Note Upload: Sales Order mismatch")
+
+    # ── Existing DN rows: matched by so_detail first, item_code only as fallback
+    existing_by_so_detail = defaultdict(list)
+    existing_by_item = defaultdict(list)
     for item in dn.items:
-        existing_map[str(item.item_code).strip()].append(item)
+        existing_by_so_detail[str(item.so_detail or "").strip()].append(item)
+        existing_by_item[str(item.item_code).strip()].append(item)
+    used = set()
+
+    def take(candidates):
+        for c in candidates:
+            if c.name not in used:
+                used.add(c.name)
+                return c
+        return None
 
     # ── Clear child table and rebuild from uploaded rows ─────────────────────
     dn.items = []
-    usage_counter = defaultdict(int)
-
-    invalid_rows = []             # PO mismatch
-    missing_so_detail_rows = []   # Missing so_detail
-
     for item_code, row_data in parsed_rows:
-        so_name     = str(row_data.get("custom_sales_order_no") or "").strip()
-        customer_po = str(row_data.get("custom_customer_order_number") or "").strip()
-
-        # Validate so_detail first
         so_detail = str(row_data.get("so_detail") or "").strip()
-        if not so_detail:
-            missing_so_detail_rows.append({
-                "item_code":   item_code,
-                "sales_order": so_name,
-                "row_po":      customer_po,
-            })
-            continue
+        line = so_lines[so_detail]
 
-        # Validate PO match against the Sales Order
-        if so_name:
-            try:
-                so_doc = frappe.get_doc("Sales Order", so_name)
-                so_po  = str(getattr(so_doc, "po_no", "") or "").strip()
-                if so_po and customer_po and so_po != customer_po:
-                    invalid_rows.append({
-                        "item_code":   item_code,
-                        "sales_order": so_name,
-                        "so_po":       so_po,
-                        "row_po":      customer_po,
-                    })
-                    continue
-            except frappe.DoesNotExistError:
-                invalid_rows.append({
-                    "item_code":   item_code,
-                    "sales_order": so_name,
-                    "so_po":       "NOT FOUND",
-                    "row_po":      customer_po,
-                })
-                continue
-
-        candidates = existing_map.get(item_code, [])
-        idx = usage_counter[item_code]
-        usage_counter[item_code] += 1
-
-        if idx < len(candidates):
-            base = candidates[idx].as_dict()
-            base.pop("name", None)
-            base.pop("idx", None)
-            for fn, value in row_data.items():
-                if fn in SKIP_FIELDS:
-                    continue
-                base[fn] = None if (value is None or str(value).strip() == "") else value
-            dn.append("items", base)
+        base_row = take(existing_by_so_detail.get(so_detail, [])) or take(existing_by_item.get(item_code, []))
+        if base_row:
+            # Reuse warehouse / rate / accounts etc. from an existing row
+            new_row = base_row.as_dict()
+            new_row.pop("name", None)
+            new_row.pop("idx", None)
         else:
-            merged = {"item_code": item_code}
-            for fn, value in row_data.items():
-                if fn in SKIP_FIELDS:
-                    continue
-                merged[fn] = None if (value is None or str(value).strip() == "") else value
-            # Carry SO linkage from the first existing candidate so ERPNext
-            # validation passes when the user splits one row into multiple rows.
-            first_candidate = existing_map.get(item_code, [None])[0]
-            if first_candidate:
-                merged["against_sales_order"] = first_candidate.against_sales_order
-                merged["so_detail"]           = first_candidate.so_detail
-            dn.append("items", merged)
+            new_row = {"item_code": item_code}
+
+        for fn, value in row_data.items():
+            if fn in SKIP_FIELDS:
+                continue
+            new_row[fn] = None if (value is None or str(value).strip() == "") else value
+
+        # Sales Order linkage always comes from the Sales Order line itself.
+        new_row["so_detail"]                    = line.name
+        new_row["against_sales_order"]          = line.parent
+        new_row["custom_sales_order_no"]        = line.parent
+        new_row["custom_customer_order_number"] = line.po_no
+        dn.append("items", new_row)
 
     total = len(dn.items)
     dn.save(ignore_permissions=True)
     frappe.db.commit()
 
-    if invalid_rows or missing_so_detail_rows:
-        message = '<div style="max-height:300px; overflow:auto;">'
-
-        if missing_so_detail_rows:
-            message += """
-                <p style="margin:10px 0;"><b>Rows skipped due to missing Sales Order Item ID:</b></p>
-                <table style="width:100%; border-collapse:separate; border-spacing:0; font-size:13px;">
-                <thead>
-                    <tr style="background-color:#fff3cd;">
-                        <th style="padding:8px; border:1px solid #d1d8dd;">Item Code</th>
-                        <th style="padding:8px; border:1px solid #d1d8dd;">Sales Order</th>
-                        <th style="padding:8px; border:1px solid #d1d8dd;">File PO</th>
-                    </tr>
-                </thead>
-                <tbody>
-            """
-            for r in missing_so_detail_rows:
-                message += f"""
-                    <tr>
-                        <td style="padding:8px; border:1px solid #e4e7eb;">{r['item_code']}</td>
-                        <td style="padding:8px; border:1px solid #e4e7eb;">{r['sales_order']}</td>
-                        <td style="padding:8px; border:1px solid #e4e7eb;">{r['row_po']}</td>
-                    </tr>
-                """
-            message += "</tbody></table>"
-
-        if invalid_rows:
-            message += """
-                <p style="margin:10px 0;"><b>Rows skipped due to PO mismatch:</b></p>
-                <table style="width:100%; border-collapse:separate; border-spacing:0; font-size:13px;">
-                <thead>
-                    <tr style="background-color:#f7fafc;">
-                        <th style="padding:8px; border:1px solid #d1d8dd;">Item Code</th>
-                        <th style="padding:8px; border:1px solid #d1d8dd;">Sales Order</th>
-                        <th style="padding:8px; border:1px solid #d1d8dd;">SO PO</th>
-                        <th style="padding:8px; border:1px solid #d1d8dd;">File PO</th>
-                    </tr>
-                </thead>
-                <tbody>
-            """
-            for r in invalid_rows:
-                message += f"""
-                    <tr>
-                        <td style="padding:8px; border:1px solid #e4e7eb;">{r['item_code']}</td>
-                        <td style="padding:8px; border:1px solid #e4e7eb;">{r['sales_order']}</td>
-                        <td style="padding:8px; border:1px solid #e4e7eb; color:#d9534f;">{r['so_po']}</td>
-                        <td style="padding:8px; border:1px solid #e4e7eb; color:#5bc0de;">{r['row_po']}</td>
-                    </tr>
-                """
-            message += "</tbody></table>"
-
-        message += "</div>"
-        frappe.msgprint(message)
-
     return {
         "total":   total,
-        "message": f"Imported {total} valid row(s). "
-                   f"{len(missing_so_detail_rows)} missing SO detail, "
-                   f"{len(invalid_rows)} PO mismatch.",
+        "message": f"Successfully imported {total} item row(s) into {delivery_note}.",
     }
