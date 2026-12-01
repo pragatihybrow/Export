@@ -415,6 +415,11 @@ function apply_parent_values_from_sub_items(frm) {
         let group = grouped[row.custom_row_uid];
         if (!group) return;
 
+        // Sub-items without rates (e.g. rows mapped from a Quotation, which has no
+        // sub-item pricing) must NOT wipe the parent's rate/qty. Only roll up when
+        // the sub-items actually carry a rate.
+        if (!flt(group.rate_sum)) return;
+
         let next_rate = group.rate_sum;
         let next_qty = group.has_qty ? group.qty : flt(row.qty);
         let next_freight = group.has_freight ? group.freight_pct : flt(row.custom_freight__insurance_);
