@@ -27,12 +27,17 @@ TEMPLATE_FIELDS = [
 
 @frappe.whitelist()
 def get_so_items_template(sales_order=None):
+    build_items_template("Sales Order", sales_order, TEMPLATE_FIELDS, "SO Items", "so_items")
+
+
+def build_items_template(doctype, docname, template_fields, sheet_title, file_prefix):
     """
-    Generate and return an XLSX template for Sales Order Item bulk import/export.
+    Generate and return an XLSX template for item-table bulk import/export
+    (shared by Sales Order and Quotation).
 
     Row 1 → column labels  (human-readable, styled dark-blue)
     Row 2 → fieldnames     (machine-readable, styled mid-blue)
-    Row 3+ → existing item data when `sales_order` is provided.
+    Row 3+ → existing item data when `docname` is provided.
     """
     try:
         from openpyxl import Workbook
@@ -42,7 +47,7 @@ def get_so_items_template(sales_order=None):
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "SO Items"
+    ws.title = sheet_title
 
     header_font    = Font(bold=True, color="FFFFFF")
     header_fill    = PatternFill(start_color="2E4057", end_color="2E4057", fill_type="solid")
@@ -50,13 +55,13 @@ def get_so_items_template(sales_order=None):
     fieldname_font = Font(bold=False, color="FFFFFF")
     center_align   = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    labels     = [label     for label, _        in TEMPLATE_FIELDS]
-    fieldnames = [fieldname for _, fieldname in TEMPLATE_FIELDS]
+    labels     = [label     for label, _        in template_fields]
+    fieldnames = [fieldname for _, fieldname in template_fields]
 
     ws.append(labels)
     ws.append(fieldnames)
 
-    for col_idx, _ in enumerate(TEMPLATE_FIELDS, start=1):
+    for col_idx, _ in enumerate(template_fields, start=1):
         cell_label = ws.cell(row=1, column=col_idx)
         cell_label.font      = header_font
         cell_label.fill      = header_fill
@@ -75,12 +80,12 @@ def get_so_items_template(sales_order=None):
     ws.row_dimensions[1].height = 30
     ws.row_dimensions[2].height = 22
 
-    if sales_order:
+    if docname:
         try:
-            so = frappe.get_doc("Sales Order", sales_order)
+            so = frappe.get_doc(doctype, docname)
             for item in (so.items or []):
                 row = []
-                for _, fn in TEMPLATE_FIELDS:
+                for _, fn in template_fields:
                     val = getattr(item, fn, None)
                     row.append("" if val is None else val)
                 ws.append(row)
@@ -92,9 +97,9 @@ def get_so_items_template(sales_order=None):
     output.seek(0)
 
     fname = (
-        f"so_items_{sales_order}.xlsx"
-        if sales_order
-        else "so_items_template.xlsx"
+        f"{file_prefix}_{docname}.xlsx"
+        if docname
+        else f"{file_prefix}_template.xlsx"
     )
     frappe.response["filename"]    = fname
     frappe.response["filecontent"] = output.read()
@@ -103,21 +108,19 @@ def get_so_items_template(sales_order=None):
 
 @frappe.whitelist()
 def import_so_items(sales_order, file_url):
+    return import_items("Sales Order", sales_order, file_url)
+
+
+SKIP_FIELDS = {"item_code", "name", "parent", "parenttype", "parentfield", "idx"}
+
+
+def parse_items_file(file_url):
     """
-    Import Sales Order Item rows from the custom XLSX / CSV template.
-
-    STRATEGY: Clear and Rebuild.
-    Uploaded rows are the single source of truth for so.items.
-
-    Row 1: labels      (ignored)
-    Row 2: fieldnames  (column-to-field mapping)
-    Row 3+: data rows  → become the complete new so.items
-
-    Existing rows are matched by item_code to preserve linked fields
-    (warehouse, SO reference, etc.). Template values are applied on top.
+    Read the uploaded XLSX / CSV template.
+    Row 1: labels (ignored), Row 2: fieldnames, Row 3+: data.
+    Returns [(item_code, {fieldname: value, ...}), ...].
     """
     import os
-    from collections import defaultdict
 
     site_path = frappe.get_site_path()
     if file_url.startswith("/files/"):
@@ -153,8 +156,6 @@ def import_so_items(sales_order, file_url):
 
     fieldnames = [str(f).strip() if f is not None else None for f in rows[1]]
 
-    SKIP_FIELDS = {"item_code", "name", "parent", "parenttype", "parentfield", "idx"}
-
     parsed_rows = []
     for data_row in rows[2:]:
         if all(v is None or str(v).strip() == "" for v in data_row):
@@ -172,8 +173,29 @@ def import_so_items(sales_order, file_url):
     if not parsed_rows:
         frappe.throw("No valid item rows found in the uploaded file.")
 
-    so = frappe.get_doc("Sales Order", sales_order)
-    frappe.has_permission("Sales Order", "write", so, throw=True)
+    return parsed_rows
+
+
+def import_items(doctype, docname, file_url):
+    """
+    Import item rows (Sales Order / Quotation) from the custom XLSX / CSV template.
+
+    STRATEGY: Clear and Rebuild.
+    Uploaded rows are the single source of truth for so.items.
+
+    Row 1: labels      (ignored)
+    Row 2: fieldnames  (column-to-field mapping)
+    Row 3+: data rows  → become the complete new so.items
+
+    Existing rows are matched by item_code to preserve linked fields
+    (warehouse, SO reference, etc.). Template values are applied on top.
+    """
+    from collections import defaultdict
+
+    parsed_rows = parse_items_file(file_url)
+
+    so = frappe.get_doc(doctype, docname)
+    frappe.has_permission(doctype, "write", so, throw=True)
 
     existing_map = defaultdict(list)
     for item in (so.items or []):
@@ -208,5 +230,5 @@ def import_so_items(sales_order, file_url):
 
     return {
         "total":   total,
-        "message": f"Successfully imported {total} item row(s) into {sales_order}. Sales Order items replaced.",
+        "message": f"Successfully imported {total} item row(s) into {docname}. {doctype} items replaced.",
     }
