@@ -83,7 +83,10 @@ var QT_ITEMS_COLUMNS = [
 frappe.ui.form.on("Quotation", {
 	refresh(frm) {
 		qt_set_items_columns(frm);
-		qt_setup_items_template_buttons(frm);
+		// Custom Download/Upload Template disabled - standard grid Download/Upload is used.
+		// Blank Item Name / Description / HSN from a standard upload are filled on save
+		// by fill_blank_item_details (validate).
+		// qt_setup_items_template_buttons(frm);
 	},
 });
 
@@ -102,9 +105,10 @@ function qt_set_items_columns(frm) {
 }
 
 /************************************
- * ITEMS DOWNLOAD / UPLOAD TEMPLATE
+ * ITEMS DOWNLOAD / UPLOAD TEMPLATE  (DISABLED - not required for Quotation)
  * Template has no Item Name / Description / HSN - they come from the Item master.
  ************************************/
+/*
 function qt_setup_items_template_buttons(frm) {
 	const grid = frm.fields_dict?.items?.grid;
 	if (!grid) return;
@@ -205,3 +209,4 @@ function qt_show_items_upload_dialog(frm) {
 	});
 	d.show();
 }
+*/
