@@ -516,28 +516,29 @@ function toggle_export_fields(frm) {
         columns_to_show = [
             { fieldname: 'item_code', columns: 1 },
             { fieldname: 'description', columns: 2 },
-            { fieldname: 'gst_hsn_code', columns: 1 },
             { fieldname: 'delivery_date', columns: 1 },
             { fieldname: 'qty', columns: 1 },
-            { fieldname: 'rate', columns: 1 },
             { fieldname: 'uom', columns: 1 },
+            { fieldname: 'rate', columns: 1 },
             { fieldname: 'distributed_discount_amount', columns: 1 },
             // { fieldname: 'discount_amount', columns: 1 },
             { fieldname: 'amount', columns: 1 },
+            { fieldname: 'additional_notes', columns: 1 },
         ];
     } else {
         // Reset to default columns for non-Export order types
         columns_to_show = [
             { fieldname: 'item_code', columns: 1 },
             { fieldname: 'description', columns: 2 },
-            { fieldname: 'gst_hsn_code', columns: 1 },
             { fieldname: 'delivery_date', columns: 1 },
             { fieldname: 'qty', columns: 1 },
-            { fieldname: 'rate', columns: 1 },
             { fieldname: 'uom', columns: 1 },
+            { fieldname: 'rate', columns: 1 },
             { fieldname: 'distributed_discount_amount', columns: 1 },
             // { fieldname: 'discount_amount', columns: 1 },
-            { fieldname: 'amount', columns: 1 },];
+            { fieldname: 'amount', columns: 1 },
+            { fieldname: 'additional_notes', columns: 1 },
+        ];
     }
 
     try {

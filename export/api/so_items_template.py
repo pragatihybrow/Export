@@ -8,17 +8,17 @@ import frappe
 #           custom___cif_total_amount*, custom__cif_total_amount*),
 #           internal tracking field (custom_row_uid).
 # ---------------------------------------------------------------------------
+# Item Name, Description and HSN/SAC are intentionally NOT in the template:
+# they are filled from the Item master on save, so users only enter the Item Code.
 TEMPLATE_FIELDS = [
     ("Item Code",              "item_code"),
-    ("Item Name",              "item_name"),
-    ("Description",            "description"),
+    ("Delivery Date",          "delivery_date"),
     ("Qty",                    "qty"),
     ("UOM",                    "uom"),
     ("Rate",                   "rate"),
     ("Amount",                 "amount"),
-    ("Delivery Date",          "delivery_date"),
+    ("Additional Notes",       "additional_notes"),
     ("Warehouse",              "warehouse"),
-    ("HSN/SAC",                "gst_hsn_code"),
     ("Freight & Insurance %",  "custom_freight__insurance_"),
     ("Duty Drawback",          "custom_duty_drawback"),
     ("Net Weight (Kg)",        "custom_net_weight"),
