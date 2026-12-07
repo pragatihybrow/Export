@@ -114,6 +114,70 @@ def import_so_items(sales_order, file_url):
 SKIP_FIELDS = {"item_code", "name", "parent", "parenttype", "parentfield", "idx"}
 
 
+def to_date(value):
+    """
+    Template date cell -> 'YYYY-MM-DD'.
+    Real Excel dates come as datetime. Text dates (CSV, or a text cell) are read
+    in the system date format (e.g. dd-mm-yyyy) - frappe.utils.getdate alone
+    reads "06-01-2027" month-first (1 June instead of 6 Jan).
+    """
+    import datetime
+
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return frappe.utils.getdate(value).isoformat()
+
+    text = str(value).strip()
+    try:
+        return datetime.date.fromisoformat(text[:10]).isoformat()
+    except ValueError:
+        pass
+
+    fmt = (frappe.db.get_default("date_format") or "dd-mm-yyyy").lower()
+    py_fmt = fmt.replace("yyyy", "%Y").replace("dd", "%d").replace("mm", "%m")
+    for f in (py_fmt, py_fmt.replace("-", "/"), py_fmt.replace("/", "-"), py_fmt.replace("-", ".")):
+        try:
+            return datetime.datetime.strptime(text, f).date().isoformat()
+        except ValueError:
+            continue
+
+    frappe.throw(f"Could not read date '{text}'. Use the format {fmt}.", title="Invalid Date")
+
+
+@frappe.whitelist()
+def parse_so_items(file_url):
+    """
+    Read the items template WITHOUT touching any Sales Order.
+    Used for a new (unsaved) Sales Order: the rows are returned to the browser
+    and added to the form there, so the user can upload before the first save.
+    """
+    frappe.has_permission("Sales Order", "create", throw=True)
+
+    parsed_rows = parse_items_file(file_url)
+
+    missing = sorted({code for code, _ in parsed_rows if not frappe.db.exists("Item", code)})
+    if missing:
+        frappe.throw(
+            "These Item Codes were not found in the Item master: " + ", ".join(missing),
+            title="Unknown Item Codes",
+        )
+
+    meta = frappe.get_meta("Sales Order Item")
+    result = []
+    for item_code, row_data in parsed_rows:
+        row = {"item_code": item_code}
+        for fn, value in row_data.items():
+            if fn in SKIP_FIELDS or not meta.has_field(fn):
+                continue
+            if value is None or str(value).strip() == "":
+                continue
+            if meta.get_field(fn).fieldtype == "Date":
+                value = to_date(value)
+            row[fn] = value
+        result.append(row)
+
+    return result
+
+
 def parse_items_file(file_url):
     """
     Read the uploaded XLSX / CSV template.
@@ -222,6 +286,9 @@ def import_items(doctype, docname, file_url):
                 continue
             if not hasattr(new_item, fn):
                 continue
+            df = new_item.meta.get_field(fn)
+            if df and df.fieldtype == "Date" and value is not None and str(value).strip() != "":
+                value = to_date(value)
             setattr(new_item, fn, None if (value is None or str(value).strip() == "") else value)
 
     total = len(parsed_rows)

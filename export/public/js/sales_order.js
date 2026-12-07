@@ -105,9 +105,19 @@ function setup_items_grid_template_buttons(frm) {
         _hide_standard_items_template_buttons(frm);
 
         const $footer = $wrapper.find('.grid-footer');
-        if ($footer.length && !$footer.is(':visible')) {
-            $footer.css('display', 'flex');
-            $footer.find('.grid-buttons').hide();
+        // Submitted/cancelled SO: Frappe hides the footer, so force it visible for
+        // our Download button but hide Add Row / Delete (table is read-only).
+        // Draft SO: never hide .grid-buttons - it holds Add Row, Delete and
+        // Delete All (bulk delete). Checking :visible here was unreliable: while
+        // the form is still rendering the footer is not visible yet, and the
+        // delete buttons stayed hidden until a full reload.
+        if (frm.doc.docstatus !== 0) {
+            if ($footer.length && !$footer.is(':visible')) {
+                $footer.css('display', 'flex');
+                $footer.find('.grid-buttons').hide();
+            }
+        } else {
+            $footer.find('.grid-buttons').show();
         }
 
         if ($wrapper.find('.custom-so-template-btns').length) return;
@@ -133,10 +143,8 @@ function setup_items_grid_template_buttons(frm) {
             $('<button class="btn btn-xs btn-secondary">')
                 .text(__('Upload Template'))
                 .on('click', () => {
-                    if (frm.is_new()) {
-                        frappe.msgprint(__('Please save the Sales Order before uploading.'));
-                        return;
-                    }
+                    // New SO: rows are added to the form (no save needed).
+                    // Saved SO: rows are imported on the server (existing behaviour).
                     show_items_upload_dialog(frm);
                 })
         );
@@ -182,8 +190,42 @@ function show_items_upload_dialog(frm) {
                 return;
             }
 
+            if (frm.is_new() && !frm.doc.customer) {
+                frappe.msgprint(__('Please select the Customer before uploading items.'));
+                return;
+            }
+
             d.set_df_property('template_file', 'read_only', 1);
             d.get_primary_btn().prop('disabled', true).text(__('Importing…'));
+
+            if (frm.is_new()) {
+                // Unsaved SO: read the file on the server, add the rows here.
+                frappe.call({
+                    method: 'export.api.so_items_template.parse_so_items',
+                    args: { file_url: values.template_file },
+                    freeze: true,
+                    freeze_message: __('Reading file…'),
+                    async callback(r) {
+                        d.hide();
+                        const rows = r.message || [];
+                        frappe.dom.freeze(__('Adding {0} item(s)…', [rows.length]));
+                        try {
+                            await add_uploaded_items_to_form(frm, rows);
+                        } finally {
+                            frappe.dom.unfreeze();
+                        }
+                        frappe.show_alert({
+                            message: __('{0} item row(s) added. Check and Save the Sales Order.', [rows.length]),
+                            indicator: 'green'
+                        }, 8);
+                    },
+                    error() {
+                        d.set_df_property('template_file', 'read_only', 0);
+                        d.get_primary_btn().prop('disabled', false).text(__('Import'));
+                    }
+                });
+                return;
+            }
 
             frappe.call({
                 method: 'export.api.so_items_template.import_so_items',
@@ -209,6 +251,35 @@ function show_items_upload_dialog(frm) {
         }
     });
     d.show();
+}
+
+
+// Fill the items table of an unsaved SO from parsed template rows.
+// item_code is set first so the normal Item fetch runs (name, description,
+// HSN, UOM, price); the template values are applied after it, rate last so
+// a price-list / pricing-rule fetch does not overwrite the uploaded rate.
+async function add_uploaded_items_to_form(frm, rows) {
+    const FIRST = ['delivery_date', 'uom', 'qty'];
+    const LAST = ['rate'];
+    const SKIP = ['item_code', 'amount'];
+
+    frm.clear_table('items');
+    for (const data of rows) {
+        const child = frm.add_child('items');
+        if (!data.delivery_date && frm.doc.delivery_date) {
+            child.delivery_date = frm.doc.delivery_date;
+        }
+        await frappe.model.set_value(child.doctype, child.name, 'item_code', data.item_code);
+
+        const others = Object.keys(data).filter(
+            (fn) => !SKIP.includes(fn) && !FIRST.includes(fn) && !LAST.includes(fn)
+        );
+        for (const fn of [...FIRST, ...others, ...LAST]) {
+            if (data[fn] === undefined) continue;
+            await frappe.model.set_value(child.doctype, child.name, fn, data[fn]);
+        }
+    }
+    frm.refresh_field('items');
 }
 
 
@@ -244,9 +315,19 @@ function setup_sub_items_grid_template_buttons(frm) {
         _hide_standard_sub_items_template_buttons(frm);
 
         const $footer = $wrapper.find('.grid-footer');
-        if ($footer.length && !$footer.is(':visible')) {
-            $footer.css('display', 'flex');
-            $footer.find('.grid-buttons').hide();
+        // Submitted/cancelled SO: Frappe hides the footer, so force it visible for
+        // our Download button but hide Add Row / Delete (table is read-only).
+        // Draft SO: never hide .grid-buttons - it holds Add Row, Delete and
+        // Delete All (bulk delete). Checking :visible here was unreliable: while
+        // the form is still rendering the footer is not visible yet, and the
+        // delete buttons stayed hidden until a full reload.
+        if (frm.doc.docstatus !== 0) {
+            if ($footer.length && !$footer.is(':visible')) {
+                $footer.css('display', 'flex');
+                $footer.find('.grid-buttons').hide();
+            }
+        } else {
+            $footer.find('.grid-buttons').show();
         }
 
         if ($wrapper.find('.custom-so-sub-items-template-btns').length) return;
