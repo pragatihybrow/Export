@@ -2,7 +2,13 @@ import frappe
 
 
 def before_save(doc, method):
-    if doc.custom_item_description:
+    # custom_item_description is a hidden field (filled by Data Import). Copy it
+    # into Description only when it is new or was itself changed; otherwise a
+    # Description edited on the form was silently reverted to the old value.
+    if not doc.custom_item_description:
+        return
+    before = doc.get_doc_before_save()
+    if not before or doc.custom_item_description != before.custom_item_description:
         doc.description = doc.custom_item_description
 
 
