@@ -7,7 +7,6 @@ from export.api.so_items_template import build_items_template, parse_items_file
 # they are filled from the Item master on save, so users only enter the Item Code.
 TEMPLATE_FIELDS = [
     ("Item Code",         "item_code"),
-    ("Delivery",          "custom_delivery"),
     ("Qty",               "qty"),
     ("UOM",               "uom"),
     ("Rate",              "rate"),

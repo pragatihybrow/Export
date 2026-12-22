@@ -71,11 +71,11 @@ async function fill_blank_item_details(frm) {
 var QT_ITEMS_COLUMNS = [
 	{ fieldname: "item_code", columns: 1 },
 	{ fieldname: "description", columns: 2 },
-	{ fieldname: "custom_delivery", columns: 1 },
 	{ fieldname: "qty", columns: 1 },
 	{ fieldname: "uom", columns: 1 },
 	{ fieldname: "rate", columns: 1 },
 	{ fieldname: "discount_percentage", columns: 1 },
+	{ fieldname: "discount_amount", columns: 1 },
 	{ fieldname: "amount", columns: 1 },
 	{ fieldname: "additional_notes", columns: 1 },
 ];
