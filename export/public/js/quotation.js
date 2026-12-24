@@ -72,12 +72,11 @@ var QT_ITEMS_COLUMNS = [
 	{ fieldname: "item_code", columns: 1 },
 	{ fieldname: "description", columns: 2 },
 	{ fieldname: "qty", columns: 1 },
-	{ fieldname: "uom", columns: 1 },
-	{ fieldname: "rate", columns: 1 },
-	{ fieldname: "discount_percentage", columns: 1 },
-	{ fieldname: "discount_amount", columns: 1 },
+	{ fieldname: "price_list_rate", columns: 1 }, // List Price
+	{ fieldname: "discount_percentage", columns: 1 }, // Discount %
+	{ fieldname: "rate", columns: 1 }, // Discount Price (rate after discount)
 	{ fieldname: "amount", columns: 1 },
-	{ fieldname: "additional_notes", columns: 1 },
+	{ fieldname: "additional_notes", columns: 2 }, // Remark
 ];
 
 frappe.ui.form.on("Quotation", {
