@@ -15,7 +15,9 @@ TEMPLATE_FIELDS = [
     ("Delivery Date",          "delivery_date"),
     ("Qty",                    "qty"),
     ("UOM",                    "uom"),
-    ("Rate",                   "rate"),
+    ("List Price",             "price_list_rate"),
+    ("Discount %",             "discount_percentage"),
+    ("Discount Price",         "rate"),
     ("Amount",                 "amount"),
     ("Additional Notes",       "additional_notes"),
     ("Warehouse",              "warehouse"),
@@ -114,6 +116,49 @@ def import_so_items(sales_order, file_url):
 SKIP_FIELDS = {"item_code", "name", "parent", "parenttype", "parentfield", "idx"}
 
 
+def _is_blank(value):
+    return value is None or str(value).strip() == ""
+
+
+def apply_list_price_discount(row):
+    """
+    Make List Price / Discount % / Discount Price (rate) consistent in one parsed row.
+      - List Price + Discount %          -> rate = List Price x (1 - Discount % / 100)
+      - List Price + rate, no Discount % -> Discount % worked out from the two
+      - List Price only                  -> rate = List Price, Discount % = 0
+      - no List Price                    -> row left as it is (old behaviour)
+    `row` is a {fieldname: value} dict; it is updated in place.
+    """
+    from frappe.utils import flt
+
+    if _is_blank(row.get("price_list_rate")):
+        return row
+
+    price_list_rate = flt(row["price_list_rate"])
+    row["price_list_rate"] = price_list_rate
+
+    if not _is_blank(row.get("discount_percentage")):
+        discount = flt(row["discount_percentage"])
+        if discount < 0 or discount > 100:
+            frappe.throw(
+                f"Discount % must be between 0 and 100 (got {row['discount_percentage']}) "
+                f"for Item Code {row.get('item_code') or ''}.",
+                title="Invalid Discount %",
+            )
+        rate = flt(price_list_rate * (1 - discount / 100.0), 2)
+    elif not _is_blank(row.get("rate")) and price_list_rate:
+        rate = flt(row["rate"])
+        discount = flt((1 - rate / price_list_rate) * 100.0, 6)
+    else:
+        discount = 0.0
+        rate = price_list_rate
+
+    row["discount_percentage"] = discount
+    row["rate"] = rate
+    row["discount_amount"] = flt(price_list_rate - rate, 2)
+    return row
+
+
 def to_date(value):
     """
     Template date cell -> 'YYYY-MM-DD'.
@@ -173,6 +218,9 @@ def parse_so_items(file_url):
             if meta.get_field(fn).fieldtype == "Date":
                 value = to_date(value)
             row[fn] = value
+        apply_list_price_discount(row)
+        # the form works discount_amount out itself from List Price / Discount %
+        row.pop("discount_amount", None)
         result.append(row)
 
     return result
@@ -281,6 +329,7 @@ def import_items(doctype, docname, file_url):
         else:
             new_item = so.append("items", {"item_code": item_code})
 
+        apply_list_price_discount(row_data)
         for fn, value in row_data.items():
             if fn in SKIP_FIELDS:
                 continue

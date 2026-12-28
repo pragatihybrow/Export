@@ -259,8 +259,10 @@ function show_items_upload_dialog(frm) {
 // HSN, UOM, price); the template values are applied after it, rate last so
 // a price-list / pricing-rule fetch does not overwrite the uploaded rate.
 async function add_uploaded_items_to_form(frm, rows) {
-    const FIRST = ['delivery_date', 'uom', 'qty'];
-    const LAST = ['rate'];
+    // List Price before Discount %, Discount Price (rate) last: each set_value
+    // re-runs ERPNext's price maths, so this order keeps the uploaded values.
+    const FIRST = ['delivery_date', 'uom', 'qty', 'price_list_rate'];
+    const LAST = ['discount_percentage', 'rate'];
     const SKIP = ['item_code', 'amount'];
 
     frm.clear_table('items');
